@@ -8,7 +8,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
-class PdfCacheManager(private val context: Context) {
+open class PdfCacheManager(private val context: Context) {
 
     // Copie le PDF choisi vers le dossier interne de l'app et retourne le fichier copié
     suspend fun copyPdfToInternalStorage(uri: Uri): File = withContext(Dispatchers.IO) {

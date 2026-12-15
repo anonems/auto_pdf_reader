@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -29,6 +31,9 @@ class ReaderViewModel(
     private var pdfRenderer: PdfRenderer? = null
     private var currentDoc: PdfDocument? = null
 
+    // Verrou obligatoire car PdfRenderer ne peut rendre qu'une page à la fois
+    private val renderMutex = Mutex()
+
     init {
         openPdf()
     }
@@ -43,7 +48,6 @@ class ReaderViewModel(
                     return@launch
                 }
 
-                // Récupère les infos et la dernière page lue depuis Room
                 val doc = pdfDao.getPdfByPath(filePath) ?: PdfDocument(
                     filePath = filePath,
                     title = file.nameWithoutExtension
@@ -56,70 +60,53 @@ class ReaderViewModel(
                 }
 
                 val renderer = pdfRenderer ?: return@launch
-                // Sécurité : s'assurer que la page enregistrée ne dépasse pas le total
                 val startPage = doc.lastPage.coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
-                renderPage(startPage)
-
-            } catch (e: Exception) {
-                _uiState.value = ReaderUiState.Error("Erreur d'ouverture du PDF : ${e.message}")
-            }
-        }
-    }
-
-    fun nextPage() {
-        val state = _uiState.value as? ReaderUiState.Success ?: return
-        if (state.currentPage < state.totalPages - 1) {
-            renderPage(state.currentPage + 1)
-        }
-    }
-
-    fun previousPage() {
-        val state = _uiState.value as? ReaderUiState.Success ?: return
-        if (state.currentPage > 0) {
-            renderPage(state.currentPage - 1)
-        }
-    }
-
-    private fun renderPage(pageIndex: Int) {
-        viewModelScope.launch {
-            val renderer = pdfRenderer ?: return@launch
-            val doc = currentDoc ?: return@launch
-
-            try {
-                val bitmap = withContext(Dispatchers.IO) {
-                    renderer.openPage(pageIndex).use { page ->
-                        // Facteur x2 pour une netteté optimale lors du zoom
-                        val width = page.width * 2
-                        val height = page.height * 2
-                        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                        // Fond blanc obligatoire car les PDF sont souvent transparents
-                        Canvas(bmp).drawColor(Color.WHITE)
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bmp
-                    }
-                }
-
-                // Sauvegarde automatique de la nouvelle page et de la date dans Room
-                val updatedDoc = doc.copy(
-                    lastPage = pageIndex,
-                    lastOpened = System.currentTimeMillis()
-                )
-                currentDoc = updatedDoc
-                pdfDao.upsertPdf(updatedDoc)
 
                 _uiState.value = ReaderUiState.Success(
-                    title = updatedDoc.title,
-                    bitmap = bitmap,
-                    currentPage = pageIndex,
-                    totalPages = renderer.pageCount
+                    title = doc.title,
+                    totalPages = renderer.pageCount,
+                    initialPage = startPage
                 )
             } catch (e: Exception) {
-                _uiState.value = ReaderUiState.Error("Impossible d'afficher la page ${pageIndex + 1}")
+                _uiState.value = ReaderUiState.Error("Erreur d'ouverture : ${e.message}")
             }
         }
     }
 
-    // Libère proprement la mémoire à la fermeture de l'écran
+    // Génère l'image d'une page à la volée lorsqu'elle apparaît à l'écran
+    suspend fun renderPageBitmap(pageIndex: Int): Bitmap? = withContext(Dispatchers.IO) {
+        renderMutex.withLock {
+            val renderer = pdfRenderer ?: return@withLock null
+            if (pageIndex < 0 || pageIndex >= renderer.pageCount) return@withLock null
+
+            renderer.openPage(pageIndex).use { page ->
+                // Facteur 1.5x pour garder une bonne netteté tout en restant rapide
+                val width = (page.width * 1.5f).toInt()
+                val height = (page.height * 1.5f).toInt()
+                val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                Canvas(bmp).drawColor(Color.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bmp
+            }
+        }
+    }
+
+    // Sauvegarde automatiquement la page actuellement visible lors du défilement
+    fun updateLastReadPage(pageIndex: Int) {
+        val doc = currentDoc ?: return
+        if (doc.lastPage == pageIndex) return
+
+        val updatedDoc = doc.copy(
+            lastPage = pageIndex,
+            lastOpened = System.currentTimeMillis()
+        )
+        currentDoc = updatedDoc
+
+        viewModelScope.launch {
+            pdfDao.upsertPdf(updatedDoc)
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         pdfRenderer?.close()
