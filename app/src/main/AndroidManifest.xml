@@ -10,18 +10,22 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AutoPDFReader">
+        android:theme="@style/Theme.AutoPDFReader"
+        android:appCategory="game">
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.AutoPDFReader"
             android:windowSoftInputMode="adjustResize">
+
+            <!-- Ajout de la configuration auto -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.CAR_LAUNCHER" />
             </intent-filter>
+
         </activity>
     </application>
 
