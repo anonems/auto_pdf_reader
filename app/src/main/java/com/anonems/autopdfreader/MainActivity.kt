@@ -1,5 +1,6 @@
 package com.anonems.autopdfreader
 
+import android.annotation.SuppressLint
 import android.os.Bundle
 import android.util.Base64
 import android.view.KeyEvent
@@ -74,6 +75,7 @@ class MainActivity : ComponentActivity() {
      * en touches de navigation (flèches directionnelles ou tabulation).
      * La molette gauche (volume) n'est pas interceptée pour garder son rôle natif.
      */
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
